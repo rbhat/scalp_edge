@@ -1,0 +1,10 @@
+databento>=0.20
+pandas
+numpy
+vectorbt
+pandas-ta
+polars
+pyarrow
+streamlit
+plotly
+python-dotenv
