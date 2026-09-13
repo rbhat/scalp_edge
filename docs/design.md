@@ -47,7 +47,7 @@ See `docs/morning_or_5m_rules.md` for full rules + data-backed stats.
   - `check_set1_es_long(...)`
   - Used by both replay harness and live scanner.
 
-- `forward_test_morning.py`
+- `backtest_morning.py`
   - Full bar-by-bar replay forward tester.
   - Loads 5min data, computes OR per day, applies rules only in window.
   - Simulates holding to EOD (16:00 ET) with slippage; logs via paper system.
@@ -100,7 +100,7 @@ See `docs/morning_or_5m_rules.md` for full rules + data-backed stats.
 
 **Testing / Forward Test Flow**
 - Historical analysis → mine filters → define rules in morning_or_5m_rules.md.
-- forward_test_morning.py (EOD resolution) → validate.
+- backtest_morning.py (EOD resolution) → validate.
 - live_morning_scanner.py (replay then live) → paper logging.
 - Review in signals.db + CSVs.
 - Auto daily via launchd.
@@ -109,6 +109,6 @@ See:
 - how_to_use.md (commands + quick start)
 - README.md (setup + pointers)
 - docs/morning_or_5m_rules.md (exact rules + stats)
-- forward_test_morning.py and live_morning_scanner.py (implementation)
+- backtest_morning.py and live_morning_scanner.py (implementation)
 
 This design prioritizes rapid iteration on a narrow, high-conviction edge while keeping production paths (live data, paper logging, Mac automation) clean and low-maintenance.

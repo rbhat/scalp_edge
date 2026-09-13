@@ -53,10 +53,41 @@ except ImportError:
 DB_PATH = Path("data/signals.db")
 
 
+def _ensure_signals_table(conn: sqlite3.Connection) -> None:
+    """Create signals table (and parent dir) if it does not exist.
+    Matches the schema used by the rest of the project.
+    """
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS signals (
+            id INTEGER PRIMARY KEY,
+            ts_detected INTEGER NOT NULL,
+            symbol TEXT NOT NULL,
+            setup TEXT NOT NULL,
+            direction TEXT NOT NULL,
+            grade TEXT,
+            entry_price REAL,
+            stop_price REAL,
+            target_price REAL,
+            confluence TEXT,
+            outcome TEXT,
+            pnl_r REAL,
+            notes TEXT,
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+        )
+    """)
+    conn.commit()
+
+
 def log_paper_trade(symbol: str, direction: str, price: float, qty: int = 1,
                     comment: str = "", outcome: str | None = None) -> None:
-    """Append a paper trade / signal to signals.db (re-uses existing schema)."""
+    """Append a paper trade / signal to signals.db.
+    Table and data/ dir are created automatically on first use.
+    """
+    # Ensure parent dir exists before attempting to connect
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(DB_PATH)
+    _ensure_signals_table(conn)
     cur = conn.cursor()
     now = datetime.now(timezone.utc).isoformat()
     ts_ns = int(datetime.now(timezone.utc).timestamp() * 1e9)

@@ -148,7 +148,7 @@ caffeinate -i python live_morning_scanner.py --mode live --symbol NQ --slippage 
 python live_morning_scanner.py --mode replay --symbol NQ --start 2026-04-01 --end 2026-05-01
 
 # Forward test harness (full EOD resolution simulation)
-python forward_test_morning.py --symbol NQ --slippage 0.25 --start 2026-04-01 --end 2026-05-01
+python backtest_morning.py --symbol NQ --slippage 0.25 --start 2026-04-01 --end 2026-05-01
 ```
 
 **Auto-start on Mac** (launchd + caffeinate, weekdays 9:15 AM ET):

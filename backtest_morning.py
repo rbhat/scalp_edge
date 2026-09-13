@@ -1,22 +1,20 @@
 #!/usr/bin/env python3
 """
-Forward-test harness for Morning 5min OR rules - proper bar-by-bar replay.
+Backtest harness for Morning 5min OR rules - chronological bar-by-bar simulation on historical data.
 
-This does a true forward test simulation:
+This performs a walk-forward style backtest:
 - Loads 5min bars from the DBN caches (full or sliced).
-- Processes day by day in chronological order (no lookahead).
+- Processes day by day in chronological order (no lookahead / no future peeking).
 - For each day, identifies the OR in the window.
 - On subsequent 5min bars, checks the exact rule conditions using on-the-fly computation.
 - When a signal triggers, simulates entry with slippage.
-- Scans forward bars to determine outcome (hit target, stop, or timeout at window end).
+- Scans forward bars to determine outcome (hit target, stop, or timeout at EOD).
 - Logs every decision and trade via the paper system (signals.db).
 - At the end, reports detailed stats.
 
-This can be extended to live by feeding bars one-by-one from a stream.
-
 Usage examples:
-  python forward_test_morning.py --symbol NQ --slippage 0.25 --start 2026-04-01 --end 2026-06-06
-  python forward_test_morning.py --symbol ES --setup set2
+  python backtest_morning.py --symbol NQ --slippage 0.25 --start 2026-04-01 --end 2026-06-06
+  python backtest_morning.py --symbol ES --setup set2
 
 Requires the rules in src/strategies/morning_or_rules.py
 """

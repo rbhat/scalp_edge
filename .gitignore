@@ -6,3 +6,4 @@ data/*
 *.log
 .venv/
 notebooks/.ipynb_checkpoints/
+*.pid

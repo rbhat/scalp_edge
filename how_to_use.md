@@ -55,8 +55,8 @@ The script exits cleanly after the morning window (~11:45 ET).
 Replays historical data, triggers entries only in window, simulates holding to TP/SL/EOD with slippage, logs everything.
 
 ```bash
-python forward_test_morning.py --symbol NQ --slippage 0.25 --start 2026-04-01 --end 2026-05-01
-python forward_test_morning.py --symbol ES --slippage 0.25 --start 2026-04-01 --end 2026-05-01
+python backtest_morning.py --symbol NQ --slippage 0.25 --start 2026-04-01 --end 2026-05-01
+python backtest_morning.py --symbol ES --slippage 0.25 --start 2026-04-01 --end 2026-05-01
 ```
 
 ### 3. Full Pattern Analysis (regenerates the CSVs)
@@ -71,7 +71,12 @@ caffeinate -i python backtests/pattern_analysis_5min.py
 
 Already configured via launch agents (see setup below).
 
-The agents start the live scanner weekdays at ~9:15 AM ET.
+The agents start the live scanner weekdays at 9:15 AM ET.
+
+**Timezone rule**: launchd CalendarInterval uses your Mac's **local time**.
+- Right now you are in PDT → we set the plist to **6:15 AM PDT** so it triggers at 9:15 AM ET.
+- If you later move to a different timezone, you must update the Hour/Minute in both .plist files to the correct local time that equals 9:15 AM ET.
+- The Python code (`live_morning_scanner.py`) always uses `America/New_York` internally for trading windows/EOD, regardless of when the agent starts.
 
 **Check status:**
 ```bash
@@ -135,7 +140,7 @@ No need to install extra packages beyond requirements. The scripts are standalon
 
 ### Typical Daily Flow
 
-1. Agents auto-start ~9:15 AM ET (or run manually).
+1. Agents auto-start at 9:15 AM ET (or run manually).
 2. Scanner monitors live data in morning windows.
 3. On valid signal → logs paper trade to signals.db.
 4. You open/manage the trade in your platform (hold to TP/SL/EOD 16:00 ET).

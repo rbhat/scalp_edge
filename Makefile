@@ -1,6 +1,9 @@
 setup:
-	python3 -m venv .venv
-	. .venv/bin/activate && pip install -r requirements.txt
+	python3.12 -m venv .venv
+	. .venv/bin/activate && pip install --upgrade pip && pip install -r requirements.txt
 
 backtest:
 	. .venv/bin/activate && python backtests/vectorized_backtest.py
+
+test-imports:
+	. .venv/bin/activate && python -c "import databento, vectorbt as vbt, pandas, polars, pandas_ta; print('All imports OK')"
