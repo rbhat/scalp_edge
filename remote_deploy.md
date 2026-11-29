@@ -30,7 +30,7 @@ This is the recommended way to run the live scanners persistently in the cloud (
    journalctl -u scalp_edge_scanner -n 50 --no-pager | cat
    ```
 
-### Editing the Databento Key (and ensuring it gets copied)
+### Editing the InsightSentry Key (and ensuring it gets copied)
 
 **Best way (auto-copied):**
 

@@ -22,7 +22,7 @@
 #
 # The script maps data/backtest_cache/*.csv + signals.db flat into the target Drive folder root.
 # (Use rclone ls with --drive-root-folder-id to see them directly in the folder.)
-# Large cache files (*.dbn.zst) are excluded by default to save space/bandwidth.
+# Only result CSVs are uploaded from the backtest cache.
 
 set -euo pipefail
 
@@ -119,8 +119,7 @@ do_push() {
   # Trailing / ensures contents, not nested "backtest_cache/" dir inside Drive.
   rclone copy "$LOCAL_BACKTEST_DIR/" "$REMOTE" \
     --drive-root-folder-id="$FOLDER_ID" \
-    --exclude "*.dbn.zst" \
-    --exclude "*.json" \
+    --include "*.csv" \
     $DRY_RUN $VERBOSE --transfers 4
 
   # Sync signals.db (common for backtest + live results)

@@ -302,11 +302,12 @@ def fetch_three_week_high(symbol, today):
     start = today - timedelta(days=21)
     try:
         rows = fetch_series(symbol, "series", bar_type="day", bar_interval=1, dp=30, badj="false")
-        highs = [
-            float(row["high"])
-            for row in rows
-            if start <= pd.Timestamp(row["time"], unit="s", tz="UTC").date() < today
-        ]
+        highs = []
+        for row in rows:
+            # The provider timestamps futures daily bars at the prior evening's session open.
+            trade_date = datetime.fromtimestamp(row["time"], ET).date() + timedelta(days=1)
+            if start <= trade_date < today:
+                highs.append(float(row["high"]))
         high = max(highs, default=None)
         print(f"3-week high for {symbol}: {high} ({len(highs)} daily bars)")
         return high

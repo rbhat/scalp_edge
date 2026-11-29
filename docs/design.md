@@ -6,7 +6,7 @@ scalp_edge is a focused system for forward-testing and live execution of **5-min
 Backtesting uses InsightSentry REST bars. Live mode uses the InsightSentry WebSocket. Paper trades are logged to SQLite. Automatic daily startup on macOS via launchd + caffeinate.
 
 **Tech Stack**
-- Data: InsightSentry continuous futures OHLCV, with an offline DBN archive reader
+- Data: InsightSentry continuous futures OHLCV
 - Backtesting / Analysis: Custom Python (pandas + loader helpers); historical vectorbt in backtests/
 - Live/Replay: InsightSentry WebSocket client, state machines for OR + filters
 - Paper Execution / Logging: Internal simulation + SQLite (`data/signals.db`); Flask webhook receiver for TradingView alerts
@@ -35,7 +35,7 @@ See `docs/morning_or_5m_rules.md` for full rules + data-backed stats.
 **Key Modules & Components**
 
 - `src/data/loader.py`
-  - `load_bars(symbol, start, end, timeframe="5min")`: Loads historical OHLCV through InsightSentry REST. An explicit archive path enables offline DBN reads.
+  - `load_bars(symbol, start, end, timeframe="5min")`: Loads historical OHLCV through InsightSentry REST.
   - `add_vwap(df)`: Adds session VWAP, vwap_z, bands (22:00 UTC reset ≈ 6pm ET).
   - `add_volume_profile(df)`: Computes POC, VAH, VAL, in_value_area, distances per session.
   - Internal: `compute_three_week_high`, ET helpers (used by analysis/harness).

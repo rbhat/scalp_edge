@@ -3,7 +3,7 @@
 Backtest harness for Morning 5min OR rules - chronological bar-by-bar simulation on historical data.
 
 This performs a walk-forward style backtest:
-- Loads 5min bars from the DBN caches (full or sliced).
+- Loads five-minute bars from InsightSentry.
 - Processes day by day in chronological order (no lookahead / no future peeking).
 - For each day, identifies the OR in the window.
 - On subsequent 5min bars, checks the exact rule conditions using on-the-fly computation.

@@ -450,17 +450,9 @@ python live_morning_scanner.py --mode replay --symbol NQ --start 2026-06-01 --en
 | Permission / venv issues       | Re-run `./deploy_oracle.sh` (it re-creates venv if missing) |
 | Want fresh logs only           | `sudo journalctl --vacuum-time=3d` (cleans old journal) |
 
-Also ensure the small preload files exist:
-```bash
-ls -l data/backtest_cache/*.dbn.zst | head -5
-```
-
 ## Summary of What Runs Automatically
 
-Two systemd services (enabled on boot):
-
-- NQ: `live_morning_scanner.py --mode live --symbol both --slippage 0.25`
-- ES: `live_morning_scanner.py --mode live --symbol ES --slippage 0.25`
+The scanner service starts on boot and runs `live_morning_scanner.py --mode live --symbol both --slippage 0.25`.
 
 **Lifecycle on a trading day (Oracle):**
 1. Boot or previous day exit → service is (re)started by systemd.

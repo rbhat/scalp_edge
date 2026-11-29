@@ -6,4 +6,4 @@ backtest:
 	. .venv/bin/activate && python backtests/vectorized_backtest.py
 
 test-imports:
-	. .venv/bin/activate && python -c "import databento, vectorbt as vbt, pandas, polars, pandas_ta, pytz; from websockets.sync.client import connect; print('All imports OK')"
+	. .venv/bin/activate && python -c "import vectorbt as vbt, pandas, polars, pandas_ta, pytz; from websockets.sync.client import connect; print('All imports OK')"

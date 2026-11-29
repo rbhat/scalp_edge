@@ -26,36 +26,17 @@ The live scanner subscribes to `CME_MINI:NQ1!` and `CME_MINI:ES1!` on a single
 WebSocket. Replay and backtests use REST OHLCV. Recent backtests use the series
 endpoint, and longer ranges require access to the history endpoint.
 
-## Archived DBN files
-
-Existing Databento files can still be read offline with
-`load_bars("NQ", files=[path_to_dbn], timeframe="5min")`.
-
-### `data/backtest_cache/`
-Raw Databento trade ticks (`.dbn.zst` + small `.symbology.json`):
-
-| File | Size | Rows | Coverage (UTC) | Symbols |
-|------|------|------|----------------|---------|
-| `GLBX.MDP3__ES-NQ__2025-09-01__2026-06-06.*` | ~2.5 GB | 159.6M | 2025-09-01 → 2026-06-05 | ES.c.0, NQ.c.0 |
-| `GLBX.MDP3__NQ__2026-01-01__2026-06-06.*` | ~646 MB | 41.2M | 2026-01-01 → 2026-06-05 | NQ.c.0 |
-| `GLBX.MDP3__NQ__2026-06-06__2026-06-10T16:45:00.*` | ~27 MB | 1.75M | 2026-06-08 → 2026-06-10 | NQ.c.0 (fast dev slice) |
-
-**Note:** The loader automatically normalizes `NQ.c.0` / `ES.c.0` → `NQ` / `ES`. Use the small recent file for fast iteration; use a larger archive for broader date ranges.
-
-- Symbols resolve as `NQ.c.0`, `ES` etc. (continuous front-month style).
-- Loader converts raw trades → 1-minute OHLCV bars.
-
-### Other data
+### Local results
 - `data/gex.txt` — Gamma wall levels (strikes) for a sample date.
 - `data/signals.db` — SQLite with prior 5m bars + manually logged trade setups/signals (with entry/stop/target, R-multiples, notes).
 
 ## Project layout
 
-- `src/data/loader.py` — loads historical OHLCV and archived DBN bars, with VWAP helpers
+- `src/data/loader.py` — loads historical OHLCV and computes VWAP and volume profile
 - `src/strategies/` — trading logic (VWAP reversion, etc.)
 - `backtests/` — vectorized backtester (vectorbt)
 - `monitoring/` — live signal / P&L monitor
-- `data/backtest_cache/` — pre-downloaded .dbn.zst files
+- `data/backtest_cache/` — backtest result CSVs
 - `docs/` — vision, design, roadmap
 
 ## Quick commands

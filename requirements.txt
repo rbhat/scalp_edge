@@ -1,4 +1,3 @@
-databento>=0.20  # Offline DBN archive reader
 pandas
 numpy
 vectorbt

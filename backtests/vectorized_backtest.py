@@ -266,7 +266,7 @@ def main(symbol: str = "NQ", data: str = "recent"):
     analyze_patterns(bars, pf)
 
     print("\n" + "=" * 60)
-    print("Done. All backtesting uses local pre-cached data in data/backtest_cache/.")
+    print("Done. Backtests use InsightSentry bars.")
     print("Iterate here: tune build_vwap_reversion_signals(), session VWAP, VPA filters.")
     print("Next: CVD, walk-forward, costs tuning, live monitoring.")
     print("=" * 60)

@@ -58,9 +58,9 @@ class InsightSentryTests(unittest.TestCase):
     @patch("live_morning_scanner.fetch_series")
     def test_three_week_high_excludes_current_day(self, fetch):
         fetch.return_value = [
-            bar("2026-04-08T00:00:00Z", high=6100),
-            bar("2026-04-30T00:00:00Z", high=6050),
-            bar("2026-05-01T00:00:00Z", high=6200),
+            bar("2026-04-08T22:00:00Z", high=6100),
+            bar("2026-04-29T22:00:00Z", high=6050),
+            bar("2026-04-30T22:00:00Z", high=6200),
         ]
         self.assertEqual(fetch_three_week_high("ES", date(2026, 5, 1)), 6050)
 

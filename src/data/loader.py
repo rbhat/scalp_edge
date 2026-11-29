@@ -1,10 +1,4 @@
-"""Fetch InsightSentry OHLCV and read archived DBN files for offline backtests."""
-
-from __future__ import annotations
-
-import json
-from pathlib import Path
-from typing import Iterable, Optional
+"""Load historical OHLCV and derive features from InsightSentry futures bars."""
 
 import numpy as np
 import pandas as pd
@@ -12,113 +6,14 @@ import pandas as pd
 from src.data.insightsentry import fetch_series
 
 
-CACHE_DIR = Path("data/backtest_cache")
-
-
-def _normalize_symbol(sym: str) -> str:
-    """Normalize Databento symbols like 'NQ.c.0' -> 'NQ'."""
-    if not sym:
-        return sym
-    s = sym.split(".")[0].upper()
-    if s in {"NQ", "ES", "RTY", "MES", "MNQ"}:
-        return s
-    return sym
-
-
-def load_dbn_file(path: str | Path) -> pd.DataFrame:
-    """Load a single .dbn.zst trades file into raw trades DataFrame."""
-    import databento as db
-
-    store = db.DBNStore.from_file(str(path))
-    df = store.to_df()
-    if "ts_event" not in df.columns:
-        df = df.reset_index()
-    # Prefer ts_event for bar alignment (actual trade time)
-    if "ts_event" in df.columns:
-        df = df.set_index(pd.to_datetime(df["ts_event"], utc=True))
-    return df
-
-
 def load_bars(
     symbol: str = "NQ",
-    start: Optional[str] = None,
-    end: Optional[str] = None,
+    start: str | None = None,
+    end: str | None = None,
     timeframe: str = "1min",
-    cache_dir: Path | str | None = None,
-    files: Optional[Iterable[str | Path]] = None,
 ) -> pd.DataFrame:
-    """Return UTC OHLCV bars from InsightSentry, or from explicit archived DBN files."""
+    """Return OHLCV indexed by UTC bar start. A date-only end includes that date."""
     symbol = symbol.upper()
-    if files is None and cache_dir is None:
-        return _load_insightsentry_bars(symbol, start, end, timeframe)
-
-    cache_dir = Path(cache_dir or CACHE_DIR)
-    if files is None:
-        files = sorted(cache_dir.glob(f"*_{symbol}*.trades.dbn.zst")) or sorted(cache_dir.glob("*.trades.dbn.zst"))
-    if not files:
-        raise FileNotFoundError(f"No DBN trades files found for {symbol} in {cache_dir}")
-
-    all_bars: list[pd.DataFrame] = []
-
-    for f in files:
-        fpath = Path(f)
-        print(f"[loader] Loading {fpath.name} ...")
-        trades = load_dbn_file(fpath)
-
-        # Filter by normalized symbol if present
-        if "symbol" in trades.columns:
-            norm = trades["symbol"].map(_normalize_symbol)
-            trades = trades[norm == symbol.upper()]
-        elif "instrument_id" in trades.columns:
-            # Try symbology mapping as fallback
-            sym_map = _load_symbology_for_file(f)
-            if sym_map:
-                trades["symbol"] = trades["instrument_id"].astype(str).map(sym_map).fillna(trades.get("symbol", ""))
-                trades = trades[trades["symbol"].map(_normalize_symbol) == symbol.upper()]
-
-        if trades.empty:
-            continue
-
-        # Make sure we have proper time index for resample
-        if not isinstance(trades.index, pd.DatetimeIndex):
-            if "ts_event" in trades.columns:
-                trades = trades.set_index(pd.to_datetime(trades["ts_event"], utc=True))
-            else:
-                continue
-
-        # Resample directly (already filtered to target symbol)
-        ohlcv = trades.resample(timeframe).agg(
-            open=("price", "first"),
-            high=("price", "max"),
-            low=("price", "min"),
-            close=("price", "last"),
-            volume=("size", "sum"),
-        ).dropna(subset=["open"])
-
-        ohlcv["symbol"] = symbol
-        ohlcv = ohlcv.reset_index().rename(columns={"index": "ts_event"}).set_index("ts_event")
-        all_bars.append(ohlcv)
-
-    if not all_bars:
-        raise ValueError(f"No data loaded for symbol={symbol}")
-
-    df = pd.concat(all_bars).sort_index()
-
-    # Dedup index if overlapping files
-    df = df[~df.index.duplicated(keep="first")]
-
-    if start:
-        df = df[df.index >= pd.Timestamp(start, tz="UTC")]
-    if end:
-        df = df[df.index <= pd.Timestamp(end, tz="UTC")]
-
-    # Clean columns order
-    df = df[["symbol", "open", "high", "low", "close", "volume"]]
-
-    return _validate_bars(df, symbol)
-
-
-def _load_insightsentry_bars(symbol, start, end, timeframe):
     interval, remainder = divmod(pd.Timedelta(timeframe), pd.Timedelta(minutes=1))
     if remainder or not 1 <= interval <= 1440:
         raise ValueError("InsightSentry history requires a whole-minute timeframe (1–1440 minutes)")
@@ -155,38 +50,6 @@ def _load_insightsentry_bars(symbol, start, end, timeframe):
         raise ValueError(f"No completed InsightSentry bars for {symbol} in the requested range")
     df.insert(0, "symbol", symbol)
     return df
-
-
-def _validate_bars(df, symbol):
-    # === Strict data quality enforcement (never modify raw downloaded files) ===
-    expected = symbol
-    if not (df["symbol"] == expected).all():
-        bad = df[df["symbol"] != expected]["symbol"].unique()
-        raise ValueError(f"Symbol filtering failed for {expected}. Found bad symbols: {bad}")
-
-    # Catch mixed-in ES/NQ prices in the archived datasets.
-    if expected in ("NQ", "MNQ"):
-        if (df["close"] < 15000).any():
-            raise ValueError(f"Corrupt low prices detected for {expected} (got values below 15k)")
-    elif expected in ("ES", "MES"):
-        if (df["close"] > 15000).any():
-            raise ValueError(f"Corrupt high prices detected for {expected} (got values above 15k)")
-
-    return df
-
-
-def _load_symbology_for_file(dbn_path: Path) -> dict:
-    """Load matching symbology.json next to the dbn file if present."""
-    stem = dbn_path.stem.replace(".trades", "")
-    sym_file = dbn_path.with_name(stem + ".symbology.json")
-    if sym_file.exists():
-        try:
-            raw = json.loads(sym_file.read_text())
-            # The json we saw is {instrument_id_str: "NQ", ...}
-            return {int(k): v for k, v in raw.items()} if isinstance(raw, dict) else {}
-        except Exception:
-            pass
-    return {}
 
 
 def add_vwap(df: pd.DataFrame, session_start_hour: int = 22) -> pd.DataFrame:
@@ -229,14 +92,13 @@ def add_vwap(df: pd.DataFrame, session_start_hour: int = 22) -> pd.DataFrame:
 
 def add_volume_profile(
     bars: pd.DataFrame,
-    price_step: Optional[float] = None,
+    price_step: float | None = None,
     value_area_pct: float = 0.70,
 ) -> pd.DataFrame:
     """
     Add Volume Profile Analysis (VPA) features: POC, VAH, VAL per session.
 
-    Uses bar close * volume as approximation (good enough on 1m for many purposes).
-    For higher precision, load raw trades and bin 'price' instead of 'close'.
+    Bins each bar's volume at its closing price.
 
     price_step: tick size (NQ/ES usually 0.25). Auto-detected if None.
     value_area_pct: typically 0.70 (70% of volume around POC).
