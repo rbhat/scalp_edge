@@ -4,7 +4,7 @@ Live Morning OR 5min Scalp Scanner
 
 Runs during market hours (focused on 9:30-11:30 and 10:00-11:30 ET windows).
 
-- Subscribes to live 1m (aggregated to 5min) or replays historical.
+- Subscribes to live five-minute bars or replays historical bars.
 - Maintains per-day state: OR levels, session VWAP + z, 3w high, open position.
 - Entry signals ONLY inside the morning windows.
 - On signal: paper log + track open_position.
@@ -19,31 +19,26 @@ To run "live" during market hours:
 For testing (replay historical as live):
   python live_morning_scanner.py --mode replay --start 2026-05-01 --end 2026-05-10
 
-When Databento live key is available, switch to live mode.
-
-Requirements:
-- The DBN caches for replay mode.
-- For true live: Databento live key + pip install databento (live client).
+Set INSIGHTSENTRY_API_KEY in .env for historical and live data.
 """
 
 import argparse
-import os
 import time
 from datetime import datetime, time as dtime, timedelta
+from json import JSONDecodeError
 import pandas as pd
 import pytz
 import sys
 from pathlib import Path
 
-from dotenv import load_dotenv
-load_dotenv()
-DATABENTO_API_KEY = os.getenv("DATABENTO_API_KEY") or os.getenv("DATABENTO_API_KEy")
+from websockets.exceptions import WebSocketException
 
 sys.path.insert(0, str(Path(__file__).parent))
 
 from src.strategies.morning_or_rules import check_nq_set2_long, check_es_set2_long
 from monitoring.live_monitor import paper_trade_setup, log_paper_trade
 from src.data.loader import load_bars, add_vwap
+from src.data.insightsentry import BAR_SECONDS, InsightSentryError, api_key, fetch_series, stream_bars
 
 def add_et_columns(bars: pd.DataFrame) -> pd.DataFrame:
     """Add ET time columns."""
@@ -121,9 +116,9 @@ class MorningState:
         if self.session_vol == 0:
             self.session_vwap = tp
             self.session_vol = v
-            return
-        self.session_vol += v
-        self.session_vwap = (self.session_vwap * (self.session_vol - v) + tp * v) / self.session_vol
+        elif v:
+            self.session_vol += v
+            self.session_vwap = (self.session_vwap * (self.session_vol - v) + tp * v) / self.session_vol
 
         self.bars_today.append(bar)
 
@@ -240,12 +235,7 @@ class MorningState:
 
 def load_historical_5min(symbol, start, end):
     """Load 5min for replay. Returns df with et columns."""
-    if symbol == "ES":
-        files = ["data/backtest_cache/GLBX.MDP3__ES-NQ__2025-09-01__2026-06-06.trades.dbn.zst"]
-    else:
-        files = ["data/backtest_cache/GLBX.MDP3__NQ__2026-01-01__2026-06-06.trades.dbn.zst"]
-
-    bars = load_bars(symbol, files=files, timeframe="5min", start=start, end=end)
+    bars = load_bars(symbol, timeframe="5min", start=start, end=end)
     bars = add_vwap(bars)
     # inline et columns
     et = 'America/New_York'
@@ -307,213 +297,107 @@ def run_replay_mode(symbol, start, end, slippage=0.25):
     print("Replay complete.")
 
 
-def fetch_three_week_high(symbol):
-    """Highest high of the last ~15 sessions from Databento daily bars. None on failure (rules then skip signals)."""
+def fetch_three_week_high(symbol, today):
+    """Take the high of the previous 21 calendar days of completed daily bars."""
+    start = today - timedelta(days=21)
     try:
-        import databento as db
-        end = get_current_et().date()
-        data = db.Historical(key=DATABENTO_API_KEY).timeseries.get_range(
-            dataset="GLBX.MDP3",
-            schema="ohlcv-1d",
-            symbols=[f"{symbol}.c.0"],
-            stype_in="continuous",
-            start=(end - timedelta(days=21)).isoformat(),
-            end=end.isoformat(),
-        )
-        df = data.to_df()  # prices converted to floats
-        high = float(df["high"].max()) if len(df) else None
-        print(f"3-week high for {symbol}: {high} ({len(df)} daily bars)")
+        rows = fetch_series(symbol, "series", bar_type="day", bar_interval=1, dp=30, badj="false")
+        highs = [
+            float(row["high"])
+            for row in rows
+            if start <= pd.Timestamp(row["time"], unit="s", tz="UTC").date() < today
+        ]
+        high = max(highs, default=None)
+        print(f"3-week high for {symbol}: {high} ({len(highs)} daily bars)")
         return high
-    except Exception as e:
-        print(f"WARNING: could not fetch 3-week high, signals disabled until next refresh: {e}")
+    except InsightSentryError as exc:
+        print(f"WARNING: could not fetch 3-week high for {symbol}: {exc}")
         return None
 
 
-def run_live_mode(symbol, slippage=0.25):
-    """Real live mode using Databento Live. Subscribes to ohlcv-1m and aggregates to 5min bars."""
-    if not DATABENTO_API_KEY:
-        print("ERROR: No Databento API key found in .env (DATABENTO_API_KEY or DATABENTO_API_KEy)")
+def live_session_open(now_et):
+    return now_et.weekday() < 5 and dtime(9, 0) <= now_et.time() < dtime(16, 15)
+
+
+def process_live_bar(state, row, now_et, slippage):
+    opened_at = pd.Timestamp(row["time"], unit="s", tz="UTC").tz_convert(ET)
+    if opened_at.date() != now_et.date() or not dtime(9, 0) <= opened_at.time() < dtime(16, 0):
         return
 
-    print(f"Starting LIVE mode for {symbol}.")
-    print("Entry signals only in morning window. Open positions monitored until 16:00 ET EOD.")
-
-    try:
-        from databento import Live
-    except ImportError:
-        print("ERROR: databento package not installed or version issue. pip install databento")
-        return
-
-    live = Live(key=DATABENTO_API_KEY)
-
-    sym = f"{symbol}.c.0"
-    live.subscribe(
-        dataset="GLBX.MDP3",
-        schema="ohlcv-1m",
-        symbols=[sym],
-        stype_in="continuous",  # required for NQ.c.0-style rolling front-month symbols
-    )
-
-    state = MorningState(symbol)
-    state.three_week_high = fetch_three_week_high(symbol)
-
-    # 1m to 5m aggregator
-    min_buffer = []
-    current_5m_floor = None
-
-    def on_5m_bar(bar_dict):
-        """Process a completed 5min bar."""
-        nonlocal state
-        now_et = get_current_et()
-        d = now_et.date()
-        if state.current_date != d:
-            state.reset_for_new_day(d)
-            state.three_week_high = fetch_three_week_high(symbol)
-
-        state.update_bar(bar_dict)
-
-        # Always check for resolution of open position (even after window, till EOD)
-        if state.open_position:
-            result = state.check_open_position(bar_dict)
-            if result:
-                # resolved
-                pass
-
-        # Force EOD close at 16:00
-        if now_et.time() >= dtime(16, 0) and state.open_position:
-            pos = state.open_position
-            close_price = bar_dict['close']
-            entry = pos['entry']
-            risk = abs(entry - pos['stop'])
-            realized = (close_price - entry) / risk if risk > 0 else 0
-            state._resolve_position(realized, 'eod_close', close_price)
-            return
-
-        window = is_in_window(now_et)
-        if not window:
-            return
-
-        if state.open_position:
-            return
-
-        setup = state.check_signal(bar_dict)
-        if setup:
-            entry = bar_dict["close"] + slippage
-            state.open_position_from_setup(setup, entry)
-            paper_trade_setup(setup, slippage=0)
-            log_paper_trade(
-                symbol=symbol,
-                direction="long",
-                price=entry,
-                qty=1,
-                comment=f"LIVE SIGNAL {now_et} or_h={state.or_high} vwapz={state.get_vwap_z():.2f} 3w={state.three_week_high}",
-            )
-            print(f"[{now_et}] *** LIVE SIGNAL *** {setup.reason} @ {entry:.2f} (stop {setup.stop_price:.2f})")
-
-    # Process incoming 1m records, aggregate to 5m
-    print("Subscribed. Waiting for live data...")
-
-    recent_bars = []
-    bars_seen = 0
-    last_heartbeat = time.time()
-
-    def print_status(bars, st, now):
-        if not (dtime(9,0) <= now.time() <= dtime(16,30)):
-            return
-        print(f"\n[{now.strftime('%H:%M:%S')} ET] --- Status ---")
-        print(f"OR High/Low: {st.or_high} / {st.or_low}")
-        print(f"Session VWAP: {st.session_vwap:.2f}  vwap_z: {st.get_vwap_z():.2f}")
-        print(f"3W High: {st.three_week_high}   Has entered: {st.has_entered}")
-        if st.open_position:
-            p = st.open_position
-            print(f"Open Pos: entry={p['entry']:.2f} stop={p['stop']:.2f} t1={p.get('t1',0):.2f} t2={p.get('t2',0):.2f}")
-        else:
-            print("No open position")
-        print("Last 10 5m bars:")
-        for b in bars[-10:]:
-            print(f"  {b['et_time']} O={b['open']:.2f} H={b['high']:.2f} L={b['low']:.2f} C={b['close']:.2f} V={b.get('volume',0)}")
-        print("----------------\n")
-
-    for record in live:
-        try:
-            ts = pd.to_datetime(record.ts_event, unit="ns", utc=True).tz_convert(ET)
-            now_et = get_current_et()
-
-            # Heartbeat every 15 min so a silent feed is visible in journalctl
-            if time.time() - last_heartbeat >= 900:
-                print(f"[{now_et.strftime('%Y-%m-%d %H:%M')} ET] heartbeat: {bars_seen} 1m bars in last 15 min")
-                bars_seen = 0
-                last_heartbeat = time.time()
-
-            # Skip any non-bar records from Databento (SystemMsg, SymbolMappingMsg, heartbeats, etc.)
-            if not hasattr(record, "pretty_close"):
-                if hasattr(record, "msg") and "Heartbeat" not in record.msg:
-                    print(f"[databento] {record.msg}")
-                continue
-            bars_seen += 1
-
-            # Keep processing bars during RTH (9:00-16:30) to support position monitoring till EOD
-            if not (dtime(9,0) <= now_et.time() <= dtime(16,30)):
-                continue
-
-            five_min_floor = ts.floor("5min")
-
-            # OHLCV fields are fixed-point ints (1e-9); pretty_* are float prices
-            bar_1m = {
-                "open": record.pretty_open,
-                "high": record.pretty_high,
-                "low": record.pretty_low,
-                "close": record.pretty_close,
-                "volume": record.volume,
-                "et_time": ts.time(),
-            }
-
-            if current_5m_floor is None or five_min_floor != current_5m_floor:
-                if min_buffer:
-                    o = min_buffer[0]["open"]
-                    h = max(b["high"] for b in min_buffer)
-                    l = min(b["low"] for b in min_buffer)
-                    c = min_buffer[-1]["close"]
-                    v = sum(b["volume"] for b in min_buffer)
-                    completed_bar = {
-                        "open": o, "high": h, "low": l, "close": c, "volume": v,
-                        "et_time": min_buffer[0]["et_time"],
-                    }
-                    on_5m_bar(completed_bar)
-                    recent_bars.append(completed_bar)
-                    print_status(recent_bars, state, now_et)
-                min_buffer = []
-                current_5m_floor = five_min_floor
-
-            min_buffer.append(bar_1m)
-
-            # Keep the feed alive until after EOD so we can resolve open positions
-            if now_et.time() > dtime(16, 15):
-                print("Past EOD, shutting down for today.")
-                break
-
-        except Exception as e:
-            # Only log real errors, not the expected non-bar records
-            if "SystemMsg" not in str(e) and "has no attribute" not in str(e):
-                print(f"Error processing record: {e}")
-            continue
+    bar = {field: float(row[field]) for field in ("open", "high", "low", "close", "volume")}
+    bar["et_time"] = opened_at.time()
+    state.update_bar(bar)
+    closed_at = opened_at + timedelta(seconds=BAR_SECONDS)
 
     if state.open_position:
-        # Force EOD close using last known close if not already resolved
-        last_close = min_buffer[-1]['close'] if min_buffer else 0
-        # The force close at exactly 16:00 is handled inside on_5m_bar
-        pass
+        state.check_open_position(bar)
+        if closed_at.time() >= dtime(16, 0) and state.open_position:
+            position = state.open_position
+            risk = abs(position["entry"] - position["stop"])
+            realized = (bar["close"] - position["entry"]) / risk if risk > 0 else 0
+            state._resolve_position(realized, "eod_close", bar["close"])
+        return
 
-    try:
-        live.stop()
-    except:
-        pass
-    print("Live session ended for the day.")
+    # Snapshot bars rebuild the morning state. Only timely closes can trigger entries.
+    if not is_in_window(closed_at) or not is_in_window(now_et):
+        return
+    if not timedelta(0) <= now_et - closed_at <= timedelta(minutes=1):
+        return
+
+    setup = state.check_signal(bar)
+    if setup:
+        entry = bar["close"] + slippage
+        state.open_position_from_setup(setup, entry)
+        paper_trade_setup(setup, slippage=0)
+        log_paper_trade(
+            symbol=state.symbol,
+            direction="long",
+            price=entry,
+            qty=1,
+            comment=(f"LIVE SIGNAL {now_et} or_h={state.or_high} "
+                     f"vwapz={state.get_vwap_z():.2f} 3w={state.three_week_high}"),
+        )
+        print(f"[{now_et}] *** LIVE SIGNAL *** {setup.reason} @ {entry:.2f} (stop {setup.stop_price:.2f})")
+
+
+def run_live_mode(symbol, slippage=0.25):
+    """Process completed InsightSentry five-minute bars during the ET session."""
+    key = api_key(websocket=True)
+    print(f"Starting InsightSentry LIVE mode for {symbol}; waiting for the 09:00–16:15 ET session.")
+    symbols = ("NQ", "ES") if symbol == "both" else (symbol,)
+    states = {name: MorningState(name) for name in symbols}
+    last_bar = {}
+    next_high_attempt = {}
+
+    while True:
+        now_et = get_current_et()
+        if not live_session_open(now_et):
+            time.sleep(15)
+            continue
+        if states[symbols[0]].current_date != now_et.date():
+            for state in states.values():
+                state.reset_for_new_day(now_et.date())
+                state.three_week_high = fetch_three_week_high(state.symbol, now_et.date())
+            last_bar.clear()
+            next_high_attempt = {name: now_et + timedelta(minutes=5) for name in symbols}
+
+        try:
+            for name, row in stream_bars(symbols, key, lambda: live_session_open(get_current_et()), last_bar):
+                now_et = get_current_et()
+                state = states[name]
+                if state.three_week_high is None and now_et >= next_high_attempt[name]:
+                    next_high_attempt[name] = now_et + timedelta(minutes=5)
+                    state.three_week_high = fetch_three_week_high(name, now_et.date())
+                process_live_bar(state, row, now_et, slippage)
+                last_bar[name] = row["time"]
+        except (InsightSentryError, OSError, WebSocketException, JSONDecodeError) as exc:
+            print(f"InsightSentry {symbol} feed interrupted ({exc}); reconnecting in 30 seconds.")
+            time.sleep(30)
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--symbol", default="NQ", choices=["NQ", "ES"])
+    parser.add_argument("--symbol", default="NQ", choices=["NQ", "ES", "both"])
     parser.add_argument("--mode", default="replay", choices=["replay", "live"])
     parser.add_argument("--start", default="2026-05-01")
     parser.add_argument("--end", default="2026-05-10")
@@ -521,6 +405,8 @@ def main():
     args = parser.parse_args()
 
     if args.mode == "replay":
+        if args.symbol == "both":
+            parser.error("--symbol both requires --mode live")
         run_replay_mode(args.symbol, args.start, args.end, args.slippage)
     else:
         run_live_mode(args.symbol, args.slippage)

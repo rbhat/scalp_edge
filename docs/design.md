@@ -3,12 +3,12 @@
 **Overview**
 scalp_edge is a focused system for forward-testing and live execution of **5-minute Opening Range (OR) scalping strategies** on NQ and ES futures. Emphasis is on two specific high-expectancy New York morning windows, with strict time-boxing (entry in window, hold to TP/SL/EOD 16:00 ET, no overnight).
 
-All backtesting uses pre-cached Databento data. Live mode uses Databento Live. Paper trades are logged to SQLite. Automatic daily startup on macOS via launchd + caffeinate.
+Backtesting uses InsightSentry REST bars. Live mode uses the InsightSentry WebSocket. Paper trades are logged to SQLite. Automatic daily startup on macOS via launchd + caffeinate.
 
 **Tech Stack**
-- Data: Databento (historical .dbn.zst caches + live)
+- Data: InsightSentry continuous futures OHLCV, with an offline DBN archive reader
 - Backtesting / Analysis: Custom Python (pandas + loader helpers); historical vectorbt in backtests/
-- Live/Replay: Databento Live client, state machines for OR + filters
+- Live/Replay: InsightSentry WebSocket client, state machines for OR + filters
 - Paper Execution / Logging: Internal simulation + SQLite (`data/signals.db`); Flask webhook receiver for TradingView alerts
 - Auto-start: macOS launchd + caffeinate
 - Time handling: pytz (America/New_York)
@@ -35,7 +35,7 @@ See `docs/morning_or_5m_rules.md` for full rules + data-backed stats.
 **Key Modules & Components**
 
 - `src/data/loader.py`
-  - `load_bars(symbol, start, end, timeframe="5min")`: Loads from .dbn.zst, normalizes symbols (NQ.c.0 → NQ), resamples.
+  - `load_bars(symbol, start, end, timeframe="5min")`: Loads historical OHLCV through InsightSentry REST. An explicit archive path enables offline DBN reads.
   - `add_vwap(df)`: Adds session VWAP, vwap_z, bands (22:00 UTC reset ≈ 6pm ET).
   - `add_volume_profile(df)`: Computes POC, VAH, VAL, in_value_area, distances per session.
   - Internal: `compute_three_week_high`, ET helpers (used by analysis/harness).
@@ -58,7 +58,7 @@ See `docs/morning_or_5m_rules.md` for full rules + data-backed stats.
   - Main live / replay driver.
   - `MorningState` class: tracks per-day OR (high/low), session VWAP/z, has_entered, three_week_high.
     - `update_bar(bar)`, `check_signal(bar)`, `get_vwap_z()`
-  - `run_live_mode(symbol)`: Uses `databento.Live()` (ohlcv-1m → 5min agg), processes in real time, calls check_* on qualifying bars, logs signals.
+  - `run_live_mode(symbol)`: Subscribes to InsightSentry five-minute OHLCV, processes completed bars, and logs qualifying signals.
   - `run_replay_mode(...)`: Same logic on historical data (chronological "as if live").
   - Time checks: only generates entries in windows; exits cleanly after ~11:45 ET.
   - Integrates directly with paper logging.
@@ -79,7 +79,7 @@ See `docs/morning_or_5m_rules.md` for full rules + data-backed stats.
   - Produces fresh CSVs + notification on macOS.
 
 **Data Flow**
-1. Raw ticks (.dbn.zst in data/backtest_cache/) → 5min bars + VWAP + VPA + HTF (loader).
+1. InsightSentry five-minute OHLCV → VWAP, VPA, and higher-timeframe features.
 2. Analysis (pattern_analysis) → per-day stats + filtered signals in CSVs.
 3. Rules module → reusable check_* functions.
 4. Harness (forward_test) or Live Scanner → replay or real-time → signals via paper logging.
@@ -87,16 +87,16 @@ See `docs/morning_or_5m_rules.md` for full rules + data-backed stats.
 
 **Key Design Principles**
 - Strict time-boxing (only the two morning windows for entries).
-- Pre-cached data first (fast iteration, no key required for backtests).
+- Recent bars for fast iteration. Longer date ranges use monthly history requests.
 - Paper-first forward testing (no real money until edge proven).
 - Mac-friendly automation (launchd + caffeinate).
 - Modularity: rules are pure functions; scanner is data-source agnostic (replay vs live).
 - No overnight risk.
 
 **Data**
-- Primary: Databento .dbn.zst (trades → 5min OHLCV).
+- Primary: InsightSentry five-minute OHLCV.
 - Outputs: analysis_*.csv, forward_test_*.csv, signals.db.
-- .env: DATABENTO_API_KEY (for live mode).
+- .env: INSIGHTSENTRY_API_KEY (for live and historical data).
 
 **Testing / Forward Test Flow**
 - Historical analysis → mine filters → define rules in morning_or_5m_rules.md.

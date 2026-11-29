@@ -10,8 +10,8 @@ This is a system for **forward testing and running live** 5-minute opening range
 - Entry signals generated on 5min OR breakout + filters (3-week high, vwap_z > 0.5, etc.).
 - Once in a trade: hold until TP, SL, or EOD (16:00 ET). No overnight holds.
 - Single entry per symbol per window (no averaging in). Scale out at 1.5R / 2.5R.
-- Uses pre-cached Databento data for backtesting/analysis.
-- Live mode uses Databento Live (key in .env).
+- Uses InsightSentry REST bars for backtesting and analysis.
+- Live mode uses InsightSentry WebSocket (key in .env).
 - All paper trades/signals logged to `data/signals.db`.
 - Automatic daily startup on macOS via launchd (9:15 AM ET weekdays, caffeinate to prevent sleep).
 
@@ -26,16 +26,16 @@ source activate.sh
 # 2. Install dependencies (if not already)
 pip install -r requirements.txt
 
-# 3. Put your Databento API key in .env
+# 3. Put your InsightSentry API key in .env
 # Example .env:
-# DATABENTO_API_KEY=your_key_here
+# INSIGHTSENTRY_API_KEY=your_key_here
 ```
 
 ## Main Commands
 
 ### 1. Run Live Scanner (during market hours / forward testing)
 
-This connects to live Databento data (or uses replay) and generates entry signals only in the morning windows. Logs paper trades.
+This connects to InsightSentry streaming data (or uses REST history in replay mode) and generates entry signals only in the morning windows. Logs paper trades.
 
 ```bash
 # Manual run with caffeinate (keeps Mac awake)
@@ -130,8 +130,8 @@ launchctl load ~/Library/LaunchAgents/com.rajeev.scalpedge.morning*.plist
 - macOS (for caffeinate + launchd setup)
 - Python 3.12+ (the .venv uses this)
 - `.venv` virtual environment (created by `make setup` or `python3.12 -m venv .venv`)
-- `pip install -r requirements.txt` (includes databento, pandas, python-dotenv, pytz, etc.)
-- Databento API key in `.env` file (for live mode)
+- `pip install -r requirements.txt` (includes websockets, pandas, python-dotenv, and pytz)
+- InsightSentry API key in `.env` for live and historical data
 - For automatic start: launchd (built into macOS)
 - For keeping awake: `caffeinate` (built into macOS)
 - SQLite (for signals.db, built-in)

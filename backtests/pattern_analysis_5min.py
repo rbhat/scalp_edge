@@ -35,19 +35,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.data.loader import load_bars, add_vwap, add_volume_profile
 
 def load_clean_5min(symbol: str, start: str | None = None, end: str | None = None) -> pd.DataFrame:
-    """Always load one symbol cleanly with strict validation.
-    Never touches the raw .dbn.zst files.
-    """
-    cache_dir = Path("data/backtest_cache")
-
-    if symbol.upper() == "ES":
-        files = list(cache_dir.glob("*ES-NQ*.trades.dbn.zst"))
-    else:
-        files = sorted(cache_dir.glob(f"*_{symbol}*.trades.dbn.zst"))
-        if not files:
-            files = list(cache_dir.glob("*ES-NQ*.trades.dbn.zst"))
-
-    bars = load_bars(symbol, files=files, timeframe="5min", start=start, end=end)
+    """Load five-minute InsightSentry history and prepare strategy features."""
+    bars = load_bars(symbol, timeframe="5min", start=start, end=end)
     bars = add_vwap(bars, session_start_hour=22)
     bars = add_volume_profile(bars)
     bars = add_et_columns(bars)
@@ -347,17 +336,11 @@ def main():
     print("5min Scalp Pattern Analysis — ES + NQ (NY/ET times + HTF)")
     print("Loading 5min bars + VWAP + VPA **cleanly and separately** (strict filtering enforced)...\n")
 
-    # === Clean separate loads only. Loader now has hard validation. ===
-    # NOTE: For credible 5m scalp stats we want MANY more days than 17-19.
-    # The previous narrow windows were only for fast iteration.
-    # Using as much history as practical here.
-    # ES main history
-    # Use as much history as the caches have (no narrow start) so we get hundreds of days
-    # for credible 5m OR scalp stats. (Loading full files takes time.)
-    bars_es = load_clean_5min("ES", start=None, end="2026-06-06")
+    start = (pd.Timestamp.now(tz="UTC") - pd.DateOffset(months=6)).date().isoformat()
+    bars_es = load_clean_5min("ES", start=start)
     print(f"ES 5min bars loaded: {len(bars_es)}")
 
-    bars_nq = load_clean_5min("NQ", start=None, end="2026-06-10")
+    bars_nq = load_clean_5min("NQ", start=start)
     print(f"NQ 5min bars loaded: {len(bars_nq)}")
 
     all_bars = pd.concat([bars_es, bars_nq])
@@ -385,6 +368,7 @@ def main():
     summarize(res2, "Setup 2: 9:30-11:30 ET after 15min OR")
 
     # === Clean outputs (never pollute with mixed-symbol bad data) ===
+    Path("data/backtest_cache").mkdir(parents=True, exist_ok=True)
     res1.to_csv("data/backtest_cache/analysis_set1_esnq.csv", index=False)
     res2.to_csv("data/backtest_cache/analysis_set2_esnq.csv", index=False)
     print("\nSaved clean combined results to:")
@@ -398,7 +382,6 @@ def main():
 
     print("\n" + "="*70)
     print("Analysis complete. All data loaded with strict per-symbol + price-range validation.")
-    print("Raw downloaded .dbn.zst files were never modified.")
     print("Use the CSVs in data/backtest_cache/ for the two requested 5min OR setups.")
     print("="*70)
 

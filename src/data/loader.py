@@ -1,8 +1,4 @@
-"""Data loader for pre-cached Databento DBN files.
-
-All backtest data lives in data/backtest_cache/ as .dbn.zst + .symbology.json.
-No Databento API key required for cached data.
-"""
+"""Fetch InsightSentry OHLCV and read archived DBN files for offline backtests."""
 
 from __future__ import annotations
 
@@ -10,9 +6,10 @@ import json
 from pathlib import Path
 from typing import Iterable, Optional
 
-import databento as db
 import numpy as np
 import pandas as pd
+
+from src.data.insightsentry import fetch_series
 
 
 CACHE_DIR = Path("data/backtest_cache")
@@ -30,6 +27,8 @@ def _normalize_symbol(sym: str) -> str:
 
 def load_dbn_file(path: str | Path) -> pd.DataFrame:
     """Load a single .dbn.zst trades file into raw trades DataFrame."""
+    import databento as db
+
     store = db.DBNStore.from_file(str(path))
     df = store.to_df()
     if "ts_event" not in df.columns:
@@ -45,32 +44,17 @@ def load_bars(
     start: Optional[str] = None,
     end: Optional[str] = None,
     timeframe: str = "1min",
-    cache_dir: Path | str = CACHE_DIR,
+    cache_dir: Path | str | None = None,
     files: Optional[Iterable[str | Path]] = None,
 ) -> pd.DataFrame:
-    """
-    Load 1-minute (or other) OHLCV bars from local DBN trade caches.
+    """Return UTC OHLCV bars from InsightSentry, or from explicit archived DBN files."""
+    symbol = symbol.upper()
+    if files is None and cache_dir is None:
+        return _load_insightsentry_bars(symbol, start, end, timeframe)
 
-    Args:
-        symbol: 'NQ' or 'ES' (normalized).
-        start, end: Optional ISO date filters (applied after load for simplicity).
-        timeframe: pandas resample rule, e.g. '1min', '5min'.
-        cache_dir: directory containing the .dbn.zst files.
-        files: explicit list of files to load (otherwise auto-glob).
-
-    Returns:
-        DataFrame with DatetimeIndex (ts_event), columns:
-            symbol, open, high, low, close, volume
-    """
-    cache_dir = Path(cache_dir)
+    cache_dir = Path(cache_dir or CACHE_DIR)
     if files is None:
-        # Prefer files that mention the symbol
-        pattern = f"*_{symbol}*.trades.dbn.zst" if symbol else "*.trades.dbn.zst"
-        files = sorted(cache_dir.glob(pattern))
-        if not files:
-            # Fallback to all trades files
-            files = sorted(cache_dir.glob("*.trades.dbn.zst"))
-
+        files = sorted(cache_dir.glob(f"*_{symbol}*.trades.dbn.zst")) or sorted(cache_dir.glob("*.trades.dbn.zst"))
     if not files:
         raise FileNotFoundError(f"No DBN trades files found for {symbol} in {cache_dir}")
 
@@ -109,7 +93,7 @@ def load_bars(
             low=("price", "min"),
             close=("price", "last"),
             volume=("size", "sum"),
-        ).dropna(how="all")
+        ).dropna(subset=["open"])
 
         ohlcv["symbol"] = symbol
         ohlcv = ohlcv.reset_index().rename(columns={"index": "ts_event"}).set_index("ts_event")
@@ -131,13 +115,56 @@ def load_bars(
     # Clean columns order
     df = df[["symbol", "open", "high", "low", "close", "volume"]]
 
+    return _validate_bars(df, symbol)
+
+
+def _load_insightsentry_bars(symbol, start, end, timeframe):
+    interval, remainder = divmod(pd.Timedelta(timeframe), pd.Timedelta(minutes=1))
+    if remainder or not 1 <= interval <= 1440:
+        raise ValueError("InsightSentry history requires a whole-minute timeframe (1–1440 minutes)")
+
+    now = pd.Timestamp.now(tz="UTC")
+    if end:
+        stop = pd.to_datetime(end, utc=True)
+        # Include the full UTC date when the caller supplies a date with no time.
+        if len(end) == 10:
+            stop += pd.Timedelta(days=1) - pd.Timedelta(nanoseconds=1)
+        stop = min(stop, now)
+    else:
+        stop = now
+    first = pd.to_datetime(start, utc=True) if start else stop.normalize() - pd.Timedelta(days=6)
+    if first > stop:
+        raise ValueError("History start must be on or before the end")
+
+    params = {"bar_type": "minute", "bar_interval": interval, "badj": "false"}
+    if first >= now.normalize() - pd.Timedelta(days=7):
+        # Seven days of minute data fit within the recent-series limit.
+        rows = fetch_series(symbol, "series", dp=12000, **params)
+    else:
+        rows = []
+        for month in pd.period_range(first.date(), stop.date(), freq="M"):
+            rows.extend(fetch_series(symbol, "history", start_date=str(month), **params))
+    if not rows:
+        raise ValueError(f"No InsightSentry data for {symbol} in the requested range")
+    df = pd.DataFrame(rows)
+    df.index = pd.DatetimeIndex(pd.to_datetime(df.pop("time"), unit="s", utc=True), name="ts_event")
+    df = df.loc[~df.index.duplicated(keep="last")].sort_index()
+    completed = df.index + pd.Timedelta(minutes=interval) <= now
+    df = df.loc[(df.index >= first) & (df.index <= stop) & completed, ["open", "high", "low", "close", "volume"]].copy()
+    if df.empty:
+        raise ValueError(f"No completed InsightSentry bars for {symbol} in the requested range")
+    df.insert(0, "symbol", symbol)
+    return df
+
+
+def _validate_bars(df, symbol):
     # === Strict data quality enforcement (never modify raw downloaded files) ===
-    expected = symbol.upper()
+    expected = symbol
     if not (df["symbol"] == expected).all():
         bad = df[df["symbol"] != expected]["symbol"].unique()
         raise ValueError(f"Symbol filtering failed for {expected}. Found bad symbols: {bad}")
 
-    # Basic price sanity per symbol (2025-2026 futures levels)
+    # Catch mixed-in ES/NQ prices in the archived datasets.
     if expected in ("NQ", "MNQ"):
         if (df["close"] < 15000).any():
             raise ValueError(f"Corrupt low prices detected for {expected} (got values below 15k)")
@@ -303,7 +330,7 @@ def add_volume_profile(
 
 if __name__ == "__main__":
     # Quick smoke test
-    bars = load_bars("NQ", files=["data/backtest_cache/GLBX.MDP3__NQ__2026-06-06__2026-06-10T16:45:00.trades.dbn.zst"])
+    bars = load_bars("NQ")
     bars = add_vwap(bars)
     bars = add_volume_profile(bars)
     print(bars.tail(5)[["close", "vwap", "poc", "vah", "val", "in_value_area"]])

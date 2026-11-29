@@ -5,7 +5,7 @@ This guide walks through deploying the live morning OR 5min scanners (NQ + ES) t
 **Behavior:**
 - Entry signals generated **only inside the morning windows** (Set2: 9:30-11:30 ET after 15min OR; Set1: 10:00-11:30 after 30min OR).
 - Once in a position: **hold until TP (1.5R / 2.5R), SL (OR low), or EOD flat at 16:00 ET**. No overnight positions.
-- Script keeps a light Databento subscription during regular trading hours (approx 9:00-16:30 ET) to monitor open positions, then exits cleanly after ~16:15 ET.
+- The scanner subscribes to ES and NQ via InsightSentry during its 09:00–16:15 ET weekday session.
 - CPU is very low outside active hours (subscription idles or loop sleeps).
 - Paper signals + resolutions logged to `data/signals.db`.
 - Services auto-restart on boot or crash (`Restart=always`).
@@ -218,20 +218,17 @@ What it does (safe to re-run any time):
 - Updates system packages
 - Installs git, python3-venv, curl, pip, etc.
 - Clones (or pulls) the repo into `/home/ubuntu/scalp_edge`
-- Creates `.venv` (if needed) and `pip install -r requirements.txt` (includes `databento`)
+- Creates `.venv` (if needed) and `pip install -r requirements.txt` (includes `websockets`)
 - Creates `.env` template (if none exists)
-- Creates + enables two systemd services:
-  - `scalp_edge_scanner_nq.service`
-  - `scalp_edge_scanner_es.service`
-- Starts the services
+- Installs and starts `scalp_edge_scanner.service` for ES and NQ.
 - Sets up logrotate for `logs/*.log` (harmless if you don't use file logs)
 
 **Note**: 
-- Data caches in `data/backtest_cache/*.dbn.zst` (for 3-week high preload) are included via git.
+- The scanner loads the three-week high from InsightSentry daily bars.
 - `data/signals.db` (and its table) will be created automatically on first paper trade log.
 - `logs/` and `data/` directories are ensured by the deploy script.
 
-## 4. Configure Your Databento Key
+## 4. Configure Your InsightSentry Key
 
 Edit the `.env` file:
 
@@ -242,7 +239,7 @@ nano .env
 Add (at minimum):
 
 ```
-DATABENTO_API_KEY=your_real_key_here
+INSIGHTSENTRY_API_KEY=your_real_key_here
 ```
 
 Save and exit.
@@ -252,56 +249,41 @@ Save and exit.
 After editing `.env` (or after code changes):
 
 ```bash
-sudo systemctl restart scalp_edge_scanner_nq
-sudo systemctl restart scalp_edge_scanner_es
-```
-
-You can restart just one:
-
-```bash
-sudo systemctl restart scalp_edge_scanner_nq
+sudo systemctl restart scalp_edge_scanner
 ```
 
 ## 6. Check Status
 
 ```bash
-sudo systemctl status scalp_edge_scanner_nq
-sudo systemctl status scalp_edge_scanner_es
+sudo systemctl status scalp_edge_scanner
 ```
 
 You should see `Active: active (running)`.
 
 ## 7. What Runs
 
-Each service runs (example for NQ):
+The systemd service runs:
 
 ```bash
 /home/ubuntu/scalp_edge/.venv/bin/python /home/ubuntu/scalp_edge/live_morning_scanner.py \
-  --mode live --symbol NQ --slippage 0.25
+  --mode live --symbol both --slippage 0.25
 ```
 
-Same for ES (just change `--symbol ES`).
-
-These are defined in:
-- `/etc/systemd/system/scalp_edge_scanner_nq.service`
-- `/etc/systemd/system/scalp_edge_scanner_es.service`
+The unit file is `/etc/systemd/system/scalp_edge_scanner.service`.
 
 ## 8. Viewing Logs (Primary: systemd journal)
 
 All stdout/stderr from the scanners goes to the journal:
 
 ```bash
-# Live tail NQ (recommended during market hours)
-sudo journalctl -u scalp_edge_scanner_nq -f
-
-# Same for ES
-sudo journalctl -u scalp_edge_scanner_es -f
+# Watch the live scanner during market hours
+sudo journalctl -u scalp_edge_scanner -f
 
 # Last 200 lines (no follow)
-sudo journalctl -u scalp_edge_scanner_nq -n 200 --no-pager
+sudo journalctl -u scalp_edge_scanner -n 200 --no-pager
 
 # Search for interesting events
-sudo journalctl -u scalp_edge_scanner_nq --no-pager | grep -E "(LIVE SIGNAL|RESOLVED|eod_close|SIGNAL|Error|Past EOD)"
+sudo journalctl -u scalp_edge_scanner --no-pager | grep -E "(LIVE SIGNAL|RESOLVED|eod_close|SIGNAL|Error|Past EOD)"
 ```
 
 **Key things to look for in logs**:
@@ -309,7 +291,7 @@ sudo journalctl -u scalp_edge_scanner_nq --no-pager | grep -E "(LIVE SIGNAL|RESO
 - `Position resolved:` or `RESOLVED` — TP, SL, or target hit
 - `eod_close` — forced flat at 16:00 ET
 - `Past EOD, shutting down for today.` — clean exit after 16:15
-- `ERROR: No Databento...` — missing/wrong key in .env
+- `Set INSIGHTSENTRY_API_KEY in .env` — missing/wrong key in .env
 - `Subscribed. Waiting for live data...`
 
 **File logs** (`logs/morning_*.log`): These are created by macOS launchd plists. On Oracle they are not automatically written unless you enhance the unit files with `StandardOutput=file:...`. Journal is the authoritative source on Oracle.
@@ -318,20 +300,16 @@ sudo journalctl -u scalp_edge_scanner_nq --no-pager | grep -E "(LIVE SIGNAL|RESO
 
 ```bash
 # Restart (after .env edit, code update, or to pick up changes)
-sudo systemctl restart scalp_edge_scanner_nq
-sudo systemctl restart scalp_edge_scanner_es
+sudo systemctl restart scalp_edge_scanner
 
 # Stop (e.g. for maintenance)
-sudo systemctl stop scalp_edge_scanner_nq
-sudo systemctl stop scalp_edge_scanner_es
+sudo systemctl stop scalp_edge_scanner
 
 # Start
-sudo systemctl start scalp_edge_scanner_nq
-sudo systemctl start scalp_edge_scanner_es
+sudo systemctl start scalp_edge_scanner
 
 # Status (shows Active, recent logs snippet, PID)
-sudo systemctl status scalp_edge_scanner_nq
-sudo systemctl status scalp_edge_scanner_es
+sudo systemctl status scalp_edge_scanner
 
 # Reload systemd after manually editing .service files
 sudo systemctl daemon-reload
@@ -352,7 +330,7 @@ Example (edit with `crontab -e`):
 
 ```cron
 # Weekdays 9:15 AM ET (13:15 UTC during EDT; adjust offset as needed)
-15 13 * * 1-5 /home/ubuntu/scalp_edge/.venv/bin/python /home/ubuntu/scalp_edge/live_morning_scanner.py --mode live --symbol NQ --slippage 0.25 >> /home/ubuntu/scalp_edge/logs/cron_nq.log 2>&1 &
+15 13 * * 1-5 /home/ubuntu/scalp_edge/.venv/bin/python /home/ubuntu/scalp_edge/live_morning_scanner.py --mode live --symbol both --slippage 0.25 >> /home/ubuntu/scalp_edge/logs/cron_nq.log 2>&1 &
 15 13 * * 1-5 /home/ubuntu/scalp_edge/.venv/bin/python /home/ubuntu/scalp_edge/live_morning_scanner.py --mode live --symbol ES --slippage 0.25 >> /home/ubuntu/scalp_edge/logs/cron_es.log 2>&1 &
 ```
 
@@ -365,11 +343,10 @@ The default systemd services (set up by the script) are the simplest "always ava
 ### At ~10:00 AM ET (during/after first window)
 ```bash
 # 1. Quick service health
-sudo systemctl status scalp_edge_scanner_nq --no-pager
-sudo systemctl status scalp_edge_scanner_es --no-pager
+sudo systemctl status scalp_edge_scanner --no-pager
 
 # 2. Watch live output
-sudo journalctl -u scalp_edge_scanner_nq -f
+sudo journalctl -u scalp_edge_scanner -f
 
 # 3. Check recent signals (from inside the VM)
 cd /home/ubuntu/scalp_edge
@@ -386,8 +363,7 @@ conn.close()
 ### At EOD (~16:15 ET or next morning)
 Look in journal for resolutions:
 ```bash
-sudo journalctl -u scalp_edge_scanner_nq -n 100 --no-pager | cat
-sudo journalctl -u scalp_edge_scanner_es -n 100 --no-pager | cat
+sudo journalctl -u scalp_edge_scanner -n 100 --no-pager | cat
 ```
 
 Query today's outcomes (signals + resolutions):
@@ -427,12 +403,11 @@ Other artifacts:
 3. (Optional) re-run `./deploy_oracle.sh` — it is safe and idempotent
 4. Restart the scanners:
    ```bash
-   sudo systemctl restart scalp_edge_scanner_nq
-   sudo systemctl restart scalp_edge_scanner_es
+   sudo systemctl restart scalp_edge_scanner
    ```
 5. Check they came up cleanly:
    ```bash
-   sudo journalctl -u scalp_edge_scanner_nq -n 20 --no-pager
+   sudo journalctl -u scalp_edge_scanner -n 20 --no-pager
    ```
 
 ## 13. Manual / Debug Run (without going through systemd)
@@ -442,7 +417,7 @@ Useful for testing the key or a specific day:
 ```bash
 cd /home/ubuntu/scalp_edge
 source .venv/bin/activate
-python live_morning_scanner.py --mode live --symbol NQ --slippage 0.25
+python live_morning_scanner.py --mode live --symbol both --slippage 0.25
 ```
 
 Same for `--symbol ES`.
@@ -455,7 +430,7 @@ python live_morning_scanner.py --mode replay --symbol NQ --start 2026-06-01 --en
 
 ## 14. CPU / Resource Usage
 
-- Outside market hours: the process is alive but the inner loop either sleeps or is blocked on the Databento iterator with almost no CPU.
+- Outside market hours: the process is alive but the inner loop either sleeps until the next weekday session.
 - During RTH (9-16:30): light 1m → 5m aggregation + state updates. Negligible on an Always Free A1 shape.
 - You can verify with:
   ```bash
@@ -467,9 +442,9 @@ python live_morning_scanner.py --mode replay --symbol NQ --start 2026-06-01 --en
 
 | Problem                        | Command / Fix |
 |--------------------------------|---------------|
-| Service fails to start         | `sudo journalctl -u scalp_edge_scanner_nq -n 80 --no-pager` |
-| "No Databento API key"         | `cat .env` — ensure `DATABENTO_API_KEY=...` (no quotes), then restart services |
-| No signals showing             | Confirm ET time is inside a window (9:30-11:30 or 10:00-11:30). Check journal for "Subscribed" and data flow. Databento key must allow live GLBX.MDP3. |
+| Service fails to start         | `sudo journalctl -u scalp_edge_scanner -n 80 --no-pager` |
+| "No InsightSentry API key"         | `cat .env` — ensure `INSIGHTSENTRY_API_KEY=...` (no quotes), then restart services |
+| No signals showing             | Confirm ET time is inside a window (9:30-11:30 or 10:00-11:30). Check journal for "InsightSentry subscription active" and data flow. The InsightSentry plan must allow ES and NQ streaming. |
 | High CPU when market closed    | `htop`; normally should be near zero. Restart the service or use cron timer approach. |
 | Old code running               | `git pull`, then `sudo systemctl restart ...` |
 | Permission / venv issues       | Re-run `./deploy_oracle.sh` (it re-creates venv if missing) |
@@ -484,7 +459,7 @@ ls -l data/backtest_cache/*.dbn.zst | head -5
 
 Two systemd services (enabled on boot):
 
-- NQ: `live_morning_scanner.py --mode live --symbol NQ --slippage 0.25`
+- NQ: `live_morning_scanner.py --mode live --symbol both --slippage 0.25`
 - ES: `live_morning_scanner.py --mode live --symbol ES --slippage 0.25`
 
 **Lifecycle on a trading day (Oracle):**

@@ -1,4 +1,4 @@
-databento>=0.20
+databento>=0.20  # Offline DBN archive reader
 pandas
 numpy
 vectorbt
@@ -8,3 +8,5 @@ pyarrow
 streamlit
 plotly
 python-dotenv
+pytz
+websockets>=14

@@ -38,11 +38,10 @@
 # 7. ./deploy_oracle.sh
 #
 # After deploy:
-# - Edit .env with your Databento key.
-# - sudo systemctl restart scalp_edge_scanner_nq
-# - sudo systemctl restart scalp_edge_scanner_es
-# - Check status: sudo systemctl status scalp_edge_scanner_nq
-# - Logs: journalctl -u scalp_edge_scanner_nq -f
+# - Edit .env with your InsightSentry key.
+# - sudo systemctl restart scalp_edge_scanner
+# - Check status: sudo systemctl status scalp_edge_scanner
+# - Logs: journalctl -u scalp_edge_scanner -f
 #
 # To make it strictly "come online at time" (start/stop the service):
 # Add cron or use systemd timers (example in comments below).
@@ -90,71 +89,16 @@ pip install -r requirements.txt
 # Setup .env if not exists
 if [ ! -f .env ]; then
     echo "Creating .env template..."
-    cat > .env << EOF
-DATABENTO_API_KEY=your_databento_key_here
+    (umask 077 && cat > .env) << EOF
+INSIGHTSENTRY_API_KEY=your_insightsentry_key_here
 # Add other env vars if needed
 EOF
-    echo "⚠️  IMPORTANT: Edit .env and put your real Databento API key!"
+    echo "⚠️  IMPORTANT: Edit .env and put your real InsightSentry API key!"
 else
     echo ".env already exists (not overwriting)."
 fi
 
-# Create systemd service for NQ
-echo "Setting up systemd service for NQ..."
-sudo tee /etc/systemd/system/scalp_edge_scanner_nq.service > /dev/null << 'EOF'
-[Unit]
-Description=Scalp Edge Live Morning Scanner (NQ)
-After=network.target
-
-[Service]
-Type=simple
-User=ubuntu
-WorkingDirectory=/home/ubuntu/scalp_edge
-Environment=PYTHONUNBUFFERED=1
-ExecStart=/home/ubuntu/scalp_edge/.venv/bin/python /home/ubuntu/scalp_edge/live_morning_scanner.py --mode live --symbol NQ --slippage 0.25
-Restart=always
-RestartSec=30
-StandardOutput=journal
-StandardError=journal
-
-[Install]
-WantedBy=multi-user.target
-EOF
-
-# Create systemd service for ES
-echo "Setting up systemd service for ES..."
-sudo tee /etc/systemd/system/scalp_edge_scanner_es.service > /dev/null << 'EOF'
-[Unit]
-Description=Scalp Edge Live Morning Scanner (ES)
-After=network.target
-
-[Service]
-Type=simple
-User=ubuntu
-WorkingDirectory=/home/ubuntu/scalp_edge
-Environment=PYTHONUNBUFFERED=1
-ExecStart=/home/ubuntu/scalp_edge/.venv/bin/python /home/ubuntu/scalp_edge/live_morning_scanner.py --mode live --symbol ES --slippage 0.25
-Restart=always
-RestartSec=30
-StandardOutput=journal
-StandardError=journal
-
-[Install]
-WantedBy=multi-user.target
-EOF
-
-# Reload systemd
-sudo systemctl daemon-reload
-
-# Enable services (will start on boot)
-sudo systemctl enable scalp_edge_scanner_nq.service
-sudo systemctl enable scalp_edge_scanner_es.service
-
-# Start services (idempotent - if already running, this is fine)
-sudo systemctl start scalp_edge_scanner_nq.service || true
-sudo systemctl start scalp_edge_scanner_es.service || true
-
-echo "✅ Services installed and started (or restarted if already running)."
+bash install_scanner_service.sh
 
 # Optional: Setup log rotation (idempotent)
 if [ ! -f /etc/logrotate.d/scalp_edge ]; then
@@ -169,7 +113,7 @@ if [ ! -f /etc/logrotate.d/scalp_edge ]; then
     create 0644 ubuntu ubuntu
     sharedscripts
     postrotate
-        systemctl reload scalp_edge_scanner_nq scalp_edge_scanner_es > /dev/null 2>&1 || true
+        systemctl reload scalp_edge_scanner > /dev/null 2>&1 || true
     endscript
 }
 EOF
@@ -179,20 +123,17 @@ echo ""
 echo "=== Deployment complete ==="
 echo ""
 echo "Next steps:"
-echo "1. Edit .env with your real Databento key:"
+echo "1. Edit .env with your real InsightSentry key:"
 echo "   nano .env"
 echo ""
 echo "2. Restart services after editing .env:"
-echo "   sudo systemctl restart scalp_edge_scanner_nq"
-echo "   sudo systemctl restart scalp_edge_scanner_es"
+echo "   sudo systemctl restart scalp_edge_scanner"
 echo ""
 echo "3. Check status:"
-echo "   sudo systemctl status scalp_edge_scanner_nq"
-echo "   sudo systemctl status scalp_edge_scanner_es"
+echo "   sudo systemctl status scalp_edge_scanner"
 echo ""
 echo "4. View logs:"
-echo "   journalctl -u scalp_edge_scanner_nq -f"
-echo "   journalctl -u scalp_edge_scanner_es -f"
+echo "   journalctl -u scalp_edge_scanner -f"
 echo ""
 echo "5. To make it strictly start only during market hours (even more efficient):"
 echo "   You can add systemd timers or cron jobs."

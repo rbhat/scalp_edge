@@ -99,14 +99,7 @@ def run_forward_test_replay(symbol: str = "NQ", slippage: float = 0.25,
     print(f"=== Forward Test Replay: {symbol} Set2 (main) ===")
     print(f"Period: {start} to {end}, slippage={slippage}")
     
-    if symbol == "ES":
-        files = ["data/backtest_cache/GLBX.MDP3__ES-NQ__2025-09-01__2026-06-06.trades.dbn.zst"]
-    else:
-        files = ["data/backtest_cache/GLBX.MDP3__NQ__2026-01-01__2026-06-06.trades.dbn.zst"]
-    
-    # Load broader to cover full day for EOD resolution (9am to 5pm ET approx)
-    # The start/end params should cover the dates; we slice per day
-    bars = load_bars(symbol, files=files, timeframe="5min", start=start, end=end)
+    bars = load_bars(symbol, timeframe="5min", start=start, end=end)
     bars = add_vwap(bars, session_start_hour=22)
     bars = add_et_columns(bars)
     bars = compute_three_week_high(bars)
@@ -215,6 +208,7 @@ def run_forward_test_replay(symbol: str = "NQ", slippage: float = 0.25,
     print(f"% >=2R: {(trades_df.realized_r >= 2).mean()*100:.1f}%")
     
     out_name = f"data/backtest_cache/forward_test_{symbol}_{start}_{end}.csv"
+    Path(out_name).parent.mkdir(parents=True, exist_ok=True)
     trades_df.to_csv(out_name, index=False)
     print(f"\nDetailed trades saved to {out_name}")
     print("All decisions logged to data/signals.db")

@@ -6,7 +6,7 @@ This is the recommended way to run the live scanners persistently in the cloud (
 
 ### Quick Start
 
-1. Ensure you have a local `.env` with your real `DATABENTO_API_KEY`.
+1. Ensure you have a local `.env` with your real `INSIGHTSENTRY_API_KEY`.
 
 2. Run the self-contained launcher (re-run anytime to repair/ update code, cron, services):
 
@@ -18,16 +18,16 @@ This is the recommended way to run the live scanners persistently in the cloud (
    - Creates (or reuses) an `e2-micro` VM in a free-tier zone (default `us-central1-a`).
    - Clones the repo, sets up venv + dependencies.
    - **Copies your local `.env` automatically** to the VM at `~/scalp_edge/.env`.
-   - **scp's latest live_morning_scanner.py + src/ + monitoring/ + sync_backtest.sh** (git alone would be stale for untracked/modified files).
-   - Creates/restarts systemd services for NQ and ES live scanners (Restart=always, PYTHONUNBUFFERED=1, absolute paths).
+   - Updates the VM checkout from the committed remote branch with a fast-forward pull.
+   - Installs one systemd service that streams NQ and ES over the same WebSocket.
    - Installs rclone and sets up `~/bin/sync_backtest.sh` + weekday cron (idempotent) for Google Drive.
 
 3. SSH in to verify:
 
    ```bash
    gcloud compute ssh scalp-edge-scanner --zone=us-central1-a
-   sudo systemctl status scalp_edge_scanner_nq scalp_edge_scanner_es
-   journalctl -u scalp_edge_scanner_nq -n 50 --no-pager | cat
+   sudo systemctl status scalp_edge_scanner
+   journalctl -u scalp_edge_scanner -n 50 --no-pager | cat
    ```
 
 ### Editing the Databento Key (and ensuring it gets copied)
@@ -43,7 +43,8 @@ nano .env
 Ensure at least:
 
 ```
-DATABENTO_API_KEY=your_real_key_here
+INSIGHTSENTRY_API_KEY=your_real_key_here
+# INSIGHTSENTRY_WEBSOCKET_API_KEY=your_streaming_key_if_separate
 ```
 
 Then run `./launch_gcp_instance.sh`. The script will scp it to `~/scalp_edge/.env` on the VM.
@@ -56,14 +57,14 @@ gcloud compute ssh scalp-edge-scanner --zone=us-central1-a
 cd ~/scalp_edge
 nano .env
 
-sudo systemctl restart scalp_edge_scanner_nq scalp_edge_scanner_es
+sudo systemctl restart scalp_edge_scanner
 ```
 
 ### Google Drive Sync for Backtest / Forward Test Data
 
 All forward/backtest data (signals.db, forward_test_*.csv, analysis_*.csv, recent logs) is synced to:
 
-https://drive.google.com/drive/u/0/folders/1iSOX3MOz6nf2U41PPOR5pvBjNX-8MkRM
+https://drive.google.com/drive/u/0/folders/1dcP25TeQ5_OV8HrCuMGB2TcvsJ8-jWgv
 
 #### Setup (one-time, after VM is up)
 
@@ -100,12 +101,12 @@ To activate:
    ~/bin/sync_backtest.sh push --dry-run
    ~/bin/sync_backtest.sh push
    # Verify what is in the Drive target (from VM):
-   rclone ls "gdrive:" --drive-root-folder-id=1iSOX3MOz6nf2U41PPOR5pvBjNX-8MkRM
+   rclone ls "gdrive:" --drive-root-folder-id=1dcP25TeQ5_OV8HrCuMGB2TcvsJ8-jWgv
    ```
 
 Cron (installed/updated by launcher): `*/15 12-22 * * 1-5` (UTC hours covering ET 9-16 trading, year round). Runs `sync_backtest.sh push`. Logs: `~/scalp_edge/logs/drive_sync.log`.
 
-Re-run launcher on Mac anytime: it scps fresh code, restarts services, repairs crontab (no duplicates).
+Re-run launcher on Mac anytime: it pulls committed code, restarts the scanner, and updates the crontab.
 
 You can also run manually:
 

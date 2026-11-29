@@ -3,7 +3,7 @@
 # sync_backtest.sh
 # Bidirectional transfer of backtest/forward test data to/from Google Drive.
 #
-# Targets this folder: https://drive.google.com/drive/u/0/folders/1iSOX3MOz6nf2U41PPOR5pvBjNX-8MkRM
+# Targets this folder: https://drive.google.com/drive/u/0/folders/1dcP25TeQ5_OV8HrCuMGB2TcvsJ8-jWgv
 #
 # Usage:
 #   ./sync_backtest.sh push [options]   # Upload local data to Drive (keeps local)
@@ -26,7 +26,7 @@
 
 set -euo pipefail
 
-FOLDER_ID="1iSOX3MOz6nf2U41PPOR5pvBjNX-8MkRM"
+FOLDER_ID="1dcP25TeQ5_OV8HrCuMGB2TcvsJ8-jWgv"
 REMOTE="gdrive:"
 
 # Resolve paths robustly (cron from ~/bin/, ./ from project root, or subdir):
@@ -121,13 +121,13 @@ do_push() {
     --drive-root-folder-id="$FOLDER_ID" \
     --exclude "*.dbn.zst" \
     --exclude "*.json" \
-    $DRY_RUN $VERBOSE --transfers 4 || echo "[warn] backtest_cache sync had issues (ok if empty)"
+    $DRY_RUN $VERBOSE --transfers 4
 
   # Sync signals.db (common for backtest + live results)
   if [[ -f "$LOCAL_SIGNALS" ]]; then
     rclone copy "$LOCAL_SIGNALS" "$REMOTE" \
       --drive-root-folder-id="$FOLDER_ID" \
-      $DRY_RUN $VERBOSE || true
+      $DRY_RUN $VERBOSE
   fi
 
   # Optionally sync analysis CSVs if at root of data
@@ -135,7 +135,7 @@ do_push() {
     rclone copy "$LOCAL_DATA_DIR" "$REMOTE" \
       --drive-root-folder-id="$FOLDER_ID" \
       --include "analysis_*.csv" \
-      $DRY_RUN $VERBOSE || true
+      $DRY_RUN $VERBOSE
   fi
 
   # Sync recent logs (optional, keeps troubleshooting info in Drive)
@@ -144,7 +144,7 @@ do_push() {
     rclone copy "$LOCAL_BASE/logs/" "$REMOTE/logs/" \
       --drive-root-folder-id="$FOLDER_ID" \
       --include "*.log" \
-      $DRY_RUN $VERBOSE --max-age 24h || true
+      $DRY_RUN $VERBOSE --max-age 24h
   fi
 
   echo "Push complete."
@@ -157,13 +157,14 @@ do_pull() {
   # Pull CSVs etc that were placed at Drive folder root back into local backtest_cache/
   rclone copy "$REMOTE" "$LOCAL_BACKTEST_DIR/" \
     --drive-root-folder-id="$FOLDER_ID" \
-    --include "*.csv" --include "signals.db" \
-    $DRY_RUN $VERBOSE --transfers 4 || echo "[warn] pull cache had issues"
+    --include "/*.csv" \
+    $DRY_RUN $VERBOSE --transfers 4
 
   # Pull signals if newer
-  rclone copy "$REMOTE/signals.db" "$LOCAL_DATA_DIR/" \
+  rclone copy "$REMOTE" "$LOCAL_DATA_DIR/" \
     --drive-root-folder-id="$FOLDER_ID" \
-    $DRY_RUN $VERBOSE || true
+    --include "/signals.db" \
+    $DRY_RUN $VERBOSE
 
   echo "Pull complete. Review for conflicts."
 }
@@ -200,5 +201,4 @@ case "$ACTION" in
 esac
 
 echo ""
-echo "Done. Data (signals.db, forward_test_*.csv, analysis_*.csv, recent logs) is in the target Drive folder."
-echo "Run with --dry-run to preview."
+echo "Done."

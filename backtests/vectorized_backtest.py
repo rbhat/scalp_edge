@@ -2,7 +2,7 @@
 """
 scalp_edge vectorized backtester (VWAP + Volume Profile for ES + NQ)
 
-Uses pre-cached Databento data only (no API key needed).
+Uses InsightSentry continuous futures bars.
 
 Improved session VWAP (Globex ~22:00 UTC reset) + VPA (POC/VAH/VAL).
 
@@ -28,33 +28,17 @@ from src.data.loader import load_bars, add_vwap, add_volume_profile
 
 
 def load_sample_data(symbol: str = "NQ", data: str = "recent") -> pd.DataFrame:
-    """
-    Load bars from pre-cached DBN data.
-
-    data options:
-        "recent"  → fast recent slice (NQ uses small dedicated file; ES uses multi + recent date filter)
-        "nq_2026" → full NQ Jan-Jun 2026
-        "multi"   → use the big ES+NQ combined file (good for both)
-        "all"     → auto glob
-    """
-    multi_file = ["data/backtest_cache/GLBX.MDP3__ES-NQ__2025-09-01__2026-06-06.trades.dbn.zst"]
-
-    start = end = None
-    if data == "recent":
-        if symbol.upper() == "NQ":
-            files = ["data/backtest_cache/GLBX.MDP3__NQ__2026-06-06__2026-06-10T16:45:00.trades.dbn.zst"]
-        else:
-            files = multi_file
-            # Target last ~week of the big multi file for "recent" ES (avoids loading everything)
-            start = "2026-05-25"
-            end = "2026-06-06"
-    elif data == "multi":
-        files = multi_file
-    else:
-        files = None
-
-    print(f"[data] Loading symbol={symbol} data={data} (files={files or 'auto'}, start={start}, end={end})")
-    bars = load_bars(symbol, files=files, timeframe="1min", start=start, end=end)
+    """Load InsightSentry bars for the selected backtest period."""
+    today = pd.Timestamp.now(tz="UTC").normalize()
+    periods = {
+        "recent": (None, None),
+        "nq_2026": ("2026-01-01", "2026-06-06"),
+        "multi": ((today - pd.DateOffset(months=9)).date().isoformat(), None),
+        "all": ((today - pd.DateOffset(months=11)).date().isoformat(), None),
+    }
+    start, end = periods[data]
+    print(f"[data] Loading {symbol} from InsightSentry ({data})")
+    bars = load_bars(symbol, timeframe="1min", start=start, end=end)
     if len(bars) > 20000:  # crude memory guard for very large slices
         print(f"[warning] Large dataset ({len(bars)} bars). Consider tighter start/end for speed.")
     bars = add_vwap(bars, session_start_hour=22)
@@ -313,7 +297,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--data", default="recent",
         choices=["recent", "nq_2026", "multi", "all"],
-        help="Which cached dataset (recent=fast NQ slice; multi for ES+NQ history)"
+        help="Which InsightSentry date range to load"
     )
     parser.add_argument("--both", action="store_true", help="Force run for both ES and NQ")
     args = parser.parse_args()

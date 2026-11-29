@@ -2,11 +2,9 @@
 #
 # run_full_5m_analysis.sh
 #
-# Runs the full 5-minute OR pattern analysis for ES + NQ using as much
-# history as the caches provide (no narrow date slicing).
+# Runs the 5-minute OR pattern analysis for six months of ES and NQ history.
 #
-# This is a long-running job (loading multi-GB Databento files + 5min
-# resampling + VWAP + VPA + HTF levels + two OR setups).
+# Downloads InsightSentry OHLCV and computes VWAP, VPA and higher-timeframe levels.
 #
 # On macOS you MUST use caffeinate so the machine doesn't sleep.
 #
@@ -25,7 +23,7 @@ set -euo pipefail
 
 echo "=== scalp_edge: Full 5m OR Scalp Pattern Analysis ==="
 echo "Date: $(date)"
-echo "Using full available history from data/backtest_cache/"
+echo "Using six months of InsightSentry history"
 echo
 
 # Make sure we are in the project root
@@ -44,7 +42,7 @@ else
 fi
 
 # Verify python has the packages
-python -c "import databento, pandas, pytz; print('Dependencies OK')" || {
+python -c "import pandas, pytz; from websockets.sync.client import connect; print('Dependencies OK')" || {
     echo "ERROR: Required packages not available in venv."
     exit 1
 }

@@ -6,10 +6,10 @@ GOAL
 Create a reliable, fully self-contained, idempotent `launch_gcp_instance.sh` that:
 - Provisions (or reuses) a free-tier e2-micro GCP VM named "scalp-edge-scanner" in us-central1-a (or $GCP_ZONE).
 - Clones the repo.
-- Auto-copies the local `.env` (Databento key) to ~/scalp_edge/.env.
-- Copies all necessary runtime code (live_morning_scanner.py + src/ + monitoring/ because many are untracked in git).
+- Auto-copies the local `.env` (InsightSentry key) to ~/scalp_edge/.env.
+- Updates runtime code from the committed branch.
 - Sets up venv + deps.
-- Creates two systemd services (scalp_edge_scanner_nq and _es) that run `live_morning_scanner.py --mode live --symbol NQ/ES --slippage 0.25` with Restart=always, PYTHONUNBUFFERED=1, using absolute paths.
+- Installs scalp_edge_scanner.service to run both symbols on one WebSocket.
 - Installs rclone.
 - Installs ~/bin/sync_backtest.sh + a weekday cron (*/15 9-16) that does `sync_backtest.sh push`.
 - All trading logic and times must stay in US Eastern Time (America/New_York).
@@ -25,7 +25,7 @@ CRITICAL FILES (read these first thing in the new session using the read_file to
 - Also quickly glance at: backtest_morning.py (the renamed historical harness), data/ layout, and the systemd blocks inside the launcher.
 
 KNOWN STATE / PAIN POINTS FROM PREVIOUS ATTEMPTS
-- Many key files are untracked or modified locally (launch_gcp_instance.sh, sync_backtest.sh, remote_deploy.md, src/data/loader.py, monitoring/live_monitor.py, changes to live_morning_scanner.py). `git clone` + `git pull` on the VM therefore gets stale or incomplete code. The launcher MUST scp the necessary pieces.
+- Earlier deployments copied local files to the VM. Preserve any local edits before the first fast-forward deployment.
 - Previous attempts had:
   - Wrong/old Drive folder ID in embedded scripts.
   - sync_backtest.sh using relative "data/" paths → failed when cron ran it from ~/ or /.
@@ -38,12 +38,12 @@ KNOWN STATE / PAIN POINTS FROM PREVIOUS ATTEMPTS
   gcloud compute ssh scalp-edge-scanner --zone=us-central1-a --command '...'
   gcloud compute ssh ... --command '~/bin/sync_backtest.sh push'
   journalctl, systemctl status, ls data/, tail logs/drive_sync.log
-- The specific target folder ID that must be used everywhere: 1iSOX3MOz6nf2U41PPOR5pvBjNX-8MkRM
-  (link: https://drive.google.com/drive/u/0/folders/1iSOX3MOz6nf2U41PPOR5pvBjNX-8MkRM )
+- The specific target folder ID that must be used everywhere: 1dcP25TeQ5_OV8HrCuMGB2TcvsJ8-jWgv
+  (link: https://drive.google.com/drive/u/0/folders/1dcP25TeQ5_OV8HrCuMGB2TcvsJ8-jWgv )
 
 WHAT SUCCESS LOOKS LIKE
 - Re-run `./launch_gcp_instance.sh` succeeds cleanly.
-- SSH in: both services are "active (running)", enabled.
+- SSH in: the scanner service is "active (running)" and enabled.
 - No repeating SystemMsg errors in journalctl.
 - `~/bin/sync_backtest.sh` exists, is executable, contains the correct folder ID, and runs successfully from any cwd (especially when invoked directly by cron).
 - Cron is installed with the "push" action.
@@ -59,9 +59,9 @@ INSTRUCTIONS FOR THIS SESSION
 4. Fix the root causes so that re-running the launcher + one manual sync produces visible results in Drive.
 5. Keep the script self-contained and the remote_deploy.md accurate as the primary GCP instructions.
 6. Do not delete or break the Oracle or Mac launchd files (they exist for reference).
-7. All times stay in ET. The "live" mode is paper trading / forward testing using Databento live feed when available.
+7. All times stay in ET. The "live" mode is paper trading / forward testing using the InsightSentry WebSocket.
 
-Current local .env exists with a Databento key (user will have their real one).
+The local .env uses INSIGHTSENTRY_API_KEY.
 
 When the user pastes this, begin by exploring the files and then propose or implement the next concrete fixes. Be direct.
 
